@@ -2,13 +2,14 @@
 /**
  * explainer-video-studio · scripts/voice-synth.mjs
  * Multi-tier, sponsor-free voiceover & caption alignment router:
- *   - edge       : Free UK/US neural TTS via edge-tts (default, $0, zero API key)
- *   - gemini     : Direct Gemini API TTS (GEMINI_API_KEY)
- *   - elevenlabs : Direct ElevenLabs TTS with character/word timestamps (ELEVENLABS_API_KEY)
- *   - byo        : Bring-your-own recorded WAV/MP3/M4A + script-to-SRT alignment
- *   - offline    : Deterministic local fallback (macOS `say` or WPM silence track)
- *
- * Supports single-script mode OR batch --project studio-project.json mode.
+ *   - my-voice       : Your own recorded voiceover (per-chapter OR single continuous take auto-split),
+ *                      broadcast vocal cleanup (highpass, compressor, trim, normalize) + Whisper/Gemini/script alignment
+ *   - my-voice-clone : AI narration in your own cloned voice (saved ElevenLabs clone ID or local open-source clone)
+ *   - edge           : Free UK/US/AU neural TTS via edge-tts (default, $0, zero API key)
+ *   - gemini         : Direct Gemini API TTS (GEMINI_API_KEY)
+ *   - elevenlabs     : Direct ElevenLabs TTS (ELEVENLABS_API_KEY)
+ *   - byo            : Alias for my-voice
+ *   - offline        : Deterministic local fallback (macOS `say` or WPM silence track)
  */
 
 import fs from "node:fs";
@@ -41,6 +42,9 @@ export const GEMINI_PRESETS = {
   "us-narrative": "Puck",
 };
 
+const AUDIO_EXTENSIONS = [".wav", ".mp3", ".m4a", ".flac", ".webm", ".ogg", ".aac", ".mp4"];
+const GLOBAL_VOICE_PROFILE_PATH = path.join(os.homedir(), ".config", "explainer-video-studio", "voice-profile.json");
+
 export function resolveExplainerRoot() {
   const candidates = [
     process.env.EXPLAINER_ROOT,
@@ -53,6 +57,33 @@ export function resolveExplainerRoot() {
     }
   }
   return null;
+}
+
+export function loadSavedVoiceProfile(projectDir = null) {
+  const candidates = [
+    projectDir ? path.join(projectDir, "brand.json") : null,
+    GLOBAL_VOICE_PROFILE_PATH,
+  ].filter(Boolean);
+
+  for (const p of candidates) {
+    if (!fs.existsSync(p)) continue;
+    try {
+      const data = JSON.parse(fs.readFileSync(p, "utf-8"));
+      if (data.voiceProfile) return data.voiceProfile;
+      if (data.provider || data.elevenlabsVoiceId || data.localSamplePath) return data;
+    } catch {}
+  }
+  return {};
+}
+
+export function saveGlobalVoiceProfile(profile) {
+  fs.mkdirSync(path.dirname(GLOBAL_VOICE_PROFILE_PATH), { recursive: true });
+  const existing = fs.existsSync(GLOBAL_VOICE_PROFILE_PATH)
+    ? JSON.parse(fs.readFileSync(GLOBAL_VOICE_PROFILE_PATH, "utf-8"))
+    : {};
+  const merged = { ...existing, ...profile, updatedAt: new Date().toISOString() };
+  fs.writeFileSync(GLOBAL_VOICE_PROFILE_PATH, JSON.stringify(merged, null, 2) + "\n", "utf-8");
+  return { path: GLOBAL_VOICE_PROFILE_PATH, profile: merged };
 }
 
 export function cleanNarrationText(raw) {
@@ -115,6 +146,43 @@ export function buildProportionalCues(text, durationSec, maxWordsPerCue = 7) {
   });
 }
 
+export function buildBroadcastVocalFilter({ trimSilence = true } = {}) {
+  const chain = [
+    "highpass=f=80",
+    "lowpass=f=14500",
+    "acompressor=threshold=-18dB:ratio=3:attack=5:release=60:makeup=2",
+  ];
+  if (trimSilence) {
+    chain.push("silenceremove=start_periods=1:start_silence=0.12:start_threshold=-42dB");
+  }
+  chain.push("loudnorm=I=-16:TP=-1.5:LRA=9");
+  return chain.join(",");
+}
+
+export function parseSilenceDetectOutput(stderrText, minGapSec = 1.2) {
+  const cuts = [];
+  for (const m of String(stderrText || "").matchAll(/silence_start:\s*([\d.]+)[\s\S]*?silence_end:\s*([\d.]+)\s*\|\s*silence_duration:\s*([\d.]+)/g)) {
+    const start = Number(m[1]);
+    const end = Number(m[2]);
+    const dur = Number(m[3]);
+    if (dur >= minGapSec) {
+      cuts.push({ start, end, midpoint: Number(((start + end) / 2).toFixed(3)), duration: dur });
+    }
+  }
+  return cuts;
+}
+
+export function findRawChapterRecording(projectDir, chapterId) {
+  const dirs = [path.join(projectDir, "audio", "raw"), path.join(projectDir, "audio")];
+  for (const dir of dirs) {
+    for (const ext of AUDIO_EXTENSIONS) {
+      const candidate = path.join(dir, `${chapterId}${ext}`);
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
 function probeDuration(mediaPath) {
   const res = spawnSync(
     "ffprobe",
@@ -127,10 +195,50 @@ function probeDuration(mediaPath) {
   return Number(res.stdout.trim());
 }
 
-function normalizeToStudioWav(inputPath, outWav) {
+function normalizeToStudioWav(inputPath, outWav, { broadcastClean = false } = {}) {
   fs.mkdirSync(path.dirname(path.resolve(outWav)), { recursive: true });
+  if (broadcastClean) {
+    try {
+      execFileSync(
+        "ffmpeg",
+        ["-y", "-i", inputPath, "-af", buildBroadcastVocalFilter({ trimSilence: true }), "-ar", "48000", "-ac", "2", outWav],
+        { stdio: "ignore" }
+      );
+      const dur = probeDuration(outWav);
+      if (dur > 0.3) return dur;
+    } catch {}
+  }
   execFileSync("ffmpeg", ["-y", "-i", inputPath, "-ar", "48000", "-ac", "2", outWav], { stdio: "ignore" });
   return probeDuration(outWav);
+}
+
+function tryWhisperAlign(wavPath) {
+  const which = spawnSync("which", ["whisper"], { encoding: "utf-8" });
+  if (which.status !== 0) return null;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "whisper-align-"));
+  try {
+    const res = spawnSync(
+      "whisper",
+      [wavPath, "--model", "base", "--output_format", "json", "--output_dir", tmpDir, "--word_timestamps", "True"],
+      { encoding: "utf-8", timeout: 120000 }
+    );
+    if (res.status !== 0) return null;
+    const jsonFile = path.join(tmpDir, `${path.basename(wavPath, path.extname(wavPath))}.json`);
+    if (!fs.existsSync(jsonFile)) return null;
+    const parsed = JSON.parse(fs.readFileSync(jsonFile, "utf-8"));
+    const cues = (parsed.segments || [])
+      .map((s) => ({
+        start: Number((s.start || 0).toFixed(3)),
+        end: Number((s.end || 0).toFixed(3)),
+        text: String(s.text || "").trim(),
+      }))
+      .filter((c) => c.text);
+    return cues.length ? cues : null;
+  } catch {
+    return null;
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 }
 
 async function synthEdge({ text, preset, voiceOverride, rate, outWav, outJson, outSrt, offline = false }) {
@@ -176,7 +284,7 @@ async function synthEdge({ text, preset, voiceOverride, rate, outWav, outJson, o
 async function synthGemini({ text, preset, voiceOverride, model, stylePrompt, outWav, outJson, outSrt }) {
   const apiKey = (process.env.GEMINI_API_KEY || "").trim();
   if (!apiKey) {
-    throw new Error("GEMINI_API_KEY is not set. Export GEMINI_API_KEY or switch to --provider edge.");
+    throw new Error("GEMINI_API_KEY is not set. Export GEMINI_API_KEY or switch to --provider edge or my-voice.");
   }
   const voiceName = voiceOverride || GEMINI_PRESETS[preset] || "Charon";
   const ttsModel = model || "gemini-2.5-flash-preview-tts";
@@ -206,9 +314,8 @@ async function synthGemini({ text, preset, voiceOverride, model, stylePrompt, ou
   }
   const data = await res.json();
   const part = data?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
-  if (!part) {
-    throw new Error("Gemini TTS response contained no inline audio payload.");
-  }
+  if (!part) throw new Error("Gemini TTS response contained no inline audio payload.");
+
   const rawBuf = Buffer.from(part.inlineData.data, "base64");
   const mime = part.inlineData.mimeType || "audio/L16;codec=pcm;rate=24000";
   const tmpRaw = path.join(os.tmpdir(), `gemini-tts-${Date.now()}.raw`);
@@ -241,12 +348,35 @@ async function synthGemini({ text, preset, voiceOverride, model, stylePrompt, ou
   return { ok: true, provider: "gemini-tts", voice: voiceName, duration: payload.duration, cues: cues.length, outWav: path.resolve(outWav) };
 }
 
+async function createElevenLabsClone({ samplePath, voiceName }) {
+  const apiKey = (process.env.ELEVENLABS_API_KEY || "").trim();
+  if (!apiKey) throw new Error("ELEVENLABS_API_KEY is required to register an ElevenLabs voice clone.");
+  if (!samplePath || !fs.existsSync(samplePath)) throw new Error(`Voice sample not found: ${samplePath}`);
+
+  const form = new FormData();
+  form.append("name", voiceName || "My Studio Voice");
+  form.append("description", "Personal narration voice registered via explainer-video-studio");
+  form.append("files", new Blob([fs.readFileSync(samplePath)]), path.basename(samplePath));
+
+  const res = await fetch("https://api.elevenlabs.io/v1/voices/add", {
+    method: "POST",
+    headers: { "xi-api-key": apiKey },
+    body: form,
+  });
+  if (!res.ok) throw new Error(`ElevenLabs voice clone failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
+  const data = await res.json();
+  if (!data.voice_id) throw new Error("ElevenLabs returned no voice_id.");
+  saveGlobalVoiceProfile({ provider: "my-voice-clone", cloneEngine: "elevenlabs", elevenlabsVoiceId: data.voice_id, voiceName: voiceName || "My Studio Voice" });
+  return data.voice_id;
+}
+
 async function synthElevenLabs({ text, voiceId, model, outWav, outJson, outSrt }) {
   const apiKey = (process.env.ELEVENLABS_API_KEY || "").trim();
   if (!apiKey) {
-    throw new Error("ELEVENLABS_API_KEY is not set. Export ELEVENLABS_API_KEY or switch to --provider edge.");
+    throw new Error("ELEVENLABS_API_KEY is not set. Export ELEVENLABS_API_KEY or switch to --provider my-voice or edge.");
   }
-  const chosenId = voiceId || process.env.ELEVENLABS_VOICE_ID || "JBFqnCBsd6RMkjVDRZzb";
+  const saved = loadSavedVoiceProfile();
+  const chosenId = voiceId || process.env.ELEVENLABS_VOICE_ID || saved.elevenlabsVoiceId || "JBFqnCBsd6RMkjVDRZzb";
   const chosenModel = model || "eleven_multilingual_v2";
 
   const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(chosenId)}`, {
@@ -283,65 +413,212 @@ async function synthElevenLabs({ text, voiceId, model, outWav, outJson, outSrt }
   return { ok: true, provider: "elevenlabs", voice: chosenId, duration: payload.duration, cues: cues.length, outWav: path.resolve(outWav) };
 }
 
-async function ingestByoVoice({ text, audioFile, outWav, outJson, outSrt }) {
-  if (!audioFile || !fs.existsSync(audioFile)) {
-    throw new Error(`--audio-file is required for --provider byo (missing: ${audioFile})`);
+async function synthOwnVoiceClone(opts) {
+  const saved = loadSavedVoiceProfile(opts.projectDir || null);
+  const engine = (opts.cloneEngine || saved.cloneEngine || "elevenlabs").toLowerCase();
+
+  if (engine === "elevenlabs") {
+    let voiceId = opts.voiceId || saved.elevenlabsVoiceId;
+    if (!voiceId && opts.createClone && opts.voiceSample) {
+      voiceId = await createElevenLabsClone({ samplePath: opts.voiceSample, voiceName: opts.voiceName });
+    }
+    if (!voiceId) {
+      throw new Error(
+        "No personal cloned voice ID configured yet. Pass --voice-id <id> OR --create-clone --voice-sample ./my-voice.wav (requires ELEVENLABS_API_KEY), or use --provider my-voice with your own recording."
+      );
+    }
+    return synthElevenLabs({ ...opts, voiceId });
   }
-  const duration = normalizeToStudioWav(path.resolve(audioFile), path.resolve(outWav));
-  const cues = buildProportionalCues(text, duration);
-  const payload = { engine: "byo-recording", sourceFile: path.resolve(audioFile), duration: Number(duration.toFixed(3)), cues };
+
+  // Local open-source zero-cost voice cloning hook (f5-tts_infer-cli)
+  if (engine === "f5-tts") {
+    const sample = opts.voiceSample || saved.localSamplePath;
+    if (!sample || !fs.existsSync(sample)) {
+      throw new Error("Local f5-tts voice cloning requires --voice-sample <clean-10s-wav>.");
+    }
+    const tmpOutDir = fs.mkdtempSync(path.join(os.tmpdir(), "f5tts-"));
+    try {
+      execFileSync(
+        "f5-tts_infer-cli",
+        ["--ref_audio", path.resolve(sample), "--gen_text", opts.text, "--output_dir", tmpOutDir, "--output_file", "out.wav"],
+        { stdio: "pipe" }
+      );
+      const rawWav = path.join(tmpOutDir, "out.wav");
+      const duration = normalizeToStudioWav(rawWav, path.resolve(opts.outWav), { broadcastClean: true });
+      const cues = buildProportionalCues(opts.text, duration);
+      const payload = { engine: "local-f5-tts-clone", voice: path.basename(sample), duration: Number(duration.toFixed(3)), cues };
+      if (opts.outJson) {
+        fs.mkdirSync(path.dirname(path.resolve(opts.outJson)), { recursive: true });
+        fs.writeFileSync(opts.outJson, JSON.stringify(payload, null, 2), "utf-8");
+      }
+      if (opts.outSrt) writeSrtFile(cues, opts.outSrt);
+      return { ok: true, provider: "my-voice-clone (f5-tts)", voice: path.basename(sample), duration: payload.duration, cues: cues.length, outWav: path.resolve(opts.outWav) };
+    } finally {
+      fs.rmSync(tmpOutDir, { recursive: true, force: true });
+    }
+  }
+
+  throw new Error(`Unsupported --clone-engine "${engine}". Supported: elevenlabs, f5-tts.`);
+}
+
+async function ingestOwnRecording({ text, audioFile, outWav, outJson, outSrt, cleanVocal = true, useWhisper = true }) {
+  if (!audioFile || !fs.existsSync(audioFile)) {
+    throw new Error(`Recorded audio file not found: ${audioFile}`);
+  }
+  const absOutWav = path.resolve(outWav);
+  const duration = normalizeToStudioWav(path.resolve(audioFile), absOutWav, { broadcastClean: cleanVocal });
+
+  let alignmentMethod = "proportional-script";
+  let cues = null;
+  if (useWhisper) {
+    cues = tryWhisperAlign(absOutWav);
+    if (cues) alignmentMethod = "whisper-word-timestamps";
+  }
+  if (!cues) {
+    cues = buildProportionalCues(text, duration);
+  }
+
+  const payload = {
+    engine: "my-voice-recording",
+    alignment: alignmentMethod,
+    broadcastClean: cleanVocal,
+    sourceFile: path.resolve(audioFile),
+    duration: Number(duration.toFixed(3)),
+    cues,
+  };
   if (outJson) {
     fs.mkdirSync(path.dirname(path.resolve(outJson)), { recursive: true });
     fs.writeFileSync(outJson, JSON.stringify(payload, null, 2), "utf-8");
   }
   if (outSrt) writeSrtFile(cues, outSrt);
-  return { ok: true, provider: "byo", voice: path.basename(audioFile), duration: payload.duration, cues: cues.length, outWav: path.resolve(outWav) };
+  return {
+    ok: true,
+    provider: "my-voice",
+    alignment: alignmentMethod,
+    voice: path.basename(audioFile),
+    duration: payload.duration,
+    cues: cues.length,
+    outWav: absOutWav,
+  };
+}
+
+function splitFullRecordingIntoChapters(fullRecordingPath, chapters, rawDir) {
+  fs.mkdirSync(rawDir, { recursive: true });
+  const totalDur = probeDuration(fullRecordingPath);
+  const probe = spawnSync(
+    "ffmpeg",
+    ["-i", fullRecordingPath, "-af", "silencedetect=noise=-38dB:d=1.2", "-f", "null", "-"],
+    { encoding: "utf-8" }
+  );
+  const gaps = parseSilenceDetectOutput(probe.stderr || "", 1.2);
+  let splitPoints = [];
+
+  if (gaps.length >= chapters.length - 1) {
+    // Pick the (N-1) longest silent pauses as chapter boundaries, sorted chronologically
+    splitPoints = gaps
+      .slice()
+      .sort((a, b) => b.duration - a.duration)
+      .slice(0, chapters.length - 1)
+      .map((g) => g.midpoint)
+      .sort((a, b) => a - b);
+  } else {
+    // Proportional split by chapter word count fallback
+    const weights = chapters.map((c) => Math.max(10, c.wordCount || c.targetSec || 30));
+    const sum = weights.reduce((a, b) => a + b, 0);
+    let acc = 0;
+    for (let i = 0; i < chapters.length - 1; i++) {
+      acc += weights[i];
+      splitPoints.push(Number(((acc / sum) * totalDur).toFixed(3)));
+    }
+  }
+
+  const bounds = [0, ...splitPoints, totalDur];
+  const outputs = [];
+  for (let i = 0; i < chapters.length; i++) {
+    const start = bounds[i];
+    const dur = Math.max(0.5, bounds[i + 1] - start);
+    const outPath = path.join(rawDir, `${chapters[i].id}.wav`);
+    execFileSync(
+      "ffmpeg",
+      ["-y", "-ss", String(start), "-t", String(dur), "-i", fullRecordingPath, "-ar", "48000", "-ac", "2", outPath],
+      { stdio: "ignore" }
+    );
+    outputs.push({ id: chapters[i].id, file: outPath, start, dur });
+  }
+  return outputs;
 }
 
 export async function synthesizeVoice(opts) {
   const provider = (opts.provider || "edge").toLowerCase();
   const cleanText = cleanNarrationText(opts.text);
-  if (!cleanText) throw new Error("Empty narration text (after stripping comment lines).");
+  if (!cleanText && provider !== "my-voice" && provider !== "byo") {
+    throw new Error("Empty narration text (after stripping comment lines).");
+  }
 
   if (provider === "edge") return synthEdge({ ...opts, text: cleanText, offline: false });
   if (provider === "offline") return synthEdge({ ...opts, text: cleanText, offline: true });
   if (provider === "gemini") return synthGemini({ ...opts, text: cleanText });
   if (provider === "elevenlabs") return synthElevenLabs({ ...opts, text: cleanText });
-  if (provider === "byo") return ingestByoVoice({ ...opts, text: cleanText });
-  throw new Error(`Unsupported voice provider: "${provider}". Choose edge, gemini, elevenlabs, byo, or offline.`);
+  if (provider === "my-voice" || provider === "byo") return ingestOwnRecording({ ...opts, text: cleanText });
+  if (provider === "my-voice-clone") return synthOwnVoiceClone({ ...opts, text: cleanText });
+  throw new Error(`Unsupported voice provider: "${provider}". Choose my-voice, my-voice-clone, edge, gemini, elevenlabs, or offline.`);
 }
 
 export async function synthesizeProjectChapters(projectPath, overrides = {}) {
   const absProject = path.resolve(projectPath);
   const projectDir = path.dirname(absProject);
   const project = JSON.parse(fs.readFileSync(absProject, "utf-8"));
-  const provider = overrides.provider || project.voice?.provider || "edge";
+  const provider = (overrides.provider || project.voice?.provider || "edge").toLowerCase();
   const preset = overrides.preset || project.voice?.preset || "uk-male";
   const rate = overrides.rate || project.voice?.rate || "+0%";
+
+  // If user supplied a single continuous recording for the full video, split it into audio/raw/<chapter>.wav first!
+  if ((provider === "my-voice" || provider === "byo") && overrides.fullRecording) {
+    const chMeta = project.chapters.map((ch) => {
+      const sp = path.join(projectDir, ch.narrationFile);
+      const text = fs.existsSync(sp) ? cleanNarrationText(fs.readFileSync(sp, "utf-8")) : "";
+      return { id: ch.id, wordCount: text.split(/\s+/).filter(Boolean).length, targetSec: ch.targetSec };
+    });
+    splitFullRecordingIntoChapters(path.resolve(overrides.fullRecording), chMeta, path.join(projectDir, "audio", "raw"));
+  }
 
   const results = [];
   for (const ch of project.chapters) {
     const scriptPath = path.join(projectDir, ch.narrationFile);
-    if (!fs.existsSync(scriptPath)) {
-      results.push({ chapter: ch.id, skipped: true, reason: "Missing narration file" });
+    const raw = fs.existsSync(scriptPath) ? fs.readFileSync(scriptPath, "utf-8") : "";
+    const clean = cleanNarrationText(raw);
+
+    let recordedFile = ch.byoAudioFile ? path.join(projectDir, ch.byoAudioFile) : null;
+    if ((provider === "my-voice" || provider === "byo") && !recordedFile) {
+      recordedFile = findRawChapterRecording(projectDir, ch.id);
+    }
+
+    if ((provider === "my-voice" || provider === "byo") && !recordedFile) {
+      results.push({ chapter: ch.id, skipped: true, reason: `Waiting for recording at audio/raw/${ch.id}.wav (run voice-record-kit.mjs)` });
       continue;
     }
-    const raw = fs.readFileSync(scriptPath, "utf-8");
-    const clean = cleanNarrationText(raw);
-    if (!clean) {
+    if (!clean && provider !== "my-voice" && provider !== "byo") {
       results.push({ chapter: ch.id, skipped: true, reason: "No spoken lines yet" });
       continue;
     }
+
     const res = await synthesizeVoice({
       provider,
+      projectDir,
       preset: ch.voicePreset || preset,
       voiceOverride: overrides.voiceOverride || ch.voiceOverride || null,
       voiceId: overrides.voiceId || ch.voiceId || null,
+      cloneEngine: overrides.cloneEngine || null,
+      voiceSample: overrides.voiceSample || null,
+      voiceName: overrides.voiceName || null,
+      createClone: overrides.createClone || false,
       model: overrides.model || null,
       stylePrompt: overrides.stylePrompt || null,
       rate,
       text: clean,
-      audioFile: ch.byoAudioFile ? path.join(projectDir, ch.byoAudioFile) : null,
+      audioFile: recordedFile,
+      cleanVocal: overrides.noClean ? false : true,
+      useWhisper: overrides.noWhisper ? false : true,
       outWav: path.join(projectDir, ch.audioWav),
       outJson: path.join(projectDir, ch.captionsJson),
       outSrt: path.join(projectDir, ch.captionsSrt),
@@ -350,9 +627,10 @@ export async function synthesizeProjectChapters(projectPath, overrides = {}) {
     results.push({ chapter: ch.id, ...res });
   }
 
+  project.voice = { ...(project.voice || {}), provider, preset };
   project.updatedAt = new Date().toISOString();
   if (project.phases?.["03_voice"]) {
-    project.phases["03_voice"].status = results.every((r) => r.ok) ? "done" : "in_progress";
+    project.phases["03_voice"].status = results.length && results.every((r) => r.ok) ? "done" : "in_progress";
     project.phases["03_voice"].updatedBy = `voice-synth (${provider})`;
   }
   fs.writeFileSync(absProject, JSON.stringify(project, null, 2) + "\n", "utf-8");
@@ -367,6 +645,14 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
       preset: { type: "string" },
       voice: { type: "string" },
       "voice-id": { type: "string" },
+      "clone-engine": { type: "string" },
+      "voice-sample": { type: "string" },
+      "voice-name": { type: "string" },
+      "create-clone": { type: "boolean", default: false },
+      "save-profile": { type: "boolean", default: false },
+      "full-recording": { type: "string" },
+      "no-clean": { type: "boolean", default: false },
+      "no-whisper": { type: "boolean", default: false },
       model: { type: "string" },
       "style-prompt": { type: "string" },
       rate: { type: "string", default: "+0%" },
@@ -382,19 +668,38 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
   });
 
   if (values["list-presets"]) {
-    console.log(JSON.stringify({ edge: EDGE_PRESETS, gemini: GEMINI_PRESETS }, null, 2));
+    console.log(JSON.stringify({ edge: EDGE_PRESETS, gemini: GEMINI_PRESETS, savedProfile: loadSavedVoiceProfile() }, null, 2));
+    process.exit(0);
+  }
+
+  if (values["save-profile"]) {
+    const saved = saveGlobalVoiceProfile({
+      provider: values.provider || "my-voice",
+      preset: values.preset || "uk-male",
+      cloneEngine: values["clone-engine"] || undefined,
+      elevenlabsVoiceId: values["voice-id"] || undefined,
+      localSamplePath: values["voice-sample"] ? path.resolve(values["voice-sample"]) : undefined,
+      voiceName: values["voice-name"] || undefined,
+    });
+    console.log(JSON.stringify({ ok: true, ...saved }, null, 2));
     process.exit(0);
   }
 
   if (values.help || (!values.project && !values["out-wav"])) {
     console.log(`Usage:
-  Batch project mode:
-    node voice-synth.mjs --project ./projects/my-film/studio-project.json [--provider edge|gemini|elevenlabs|byo|offline] [--preset uk-male]
+  Own-voice batch (per-chapter audio/raw/*.wav or --full-recording):
+    node voice-synth.mjs --project ./projects/my-film/studio-project.json --provider my-voice [--full-recording ./take.wav]
 
-  Single file mode:
-    node voice-synth.mjs --script-file script.txt --out-wav out/voice.wav --out-json out/captions.json --out-srt out/captions.srt [--provider edge] [--preset uk-male]
+  Own-voice clone batch (ElevenLabs or local f5-tts):
+    node voice-synth.mjs --project ./projects/my-film/studio-project.json --provider my-voice-clone [--voice-id <id> | --clone-engine f5-tts --voice-sample ./me.wav]
 
-  List built-in UK/US presets:
+  Free UK/US neural TTS batch:
+    node voice-synth.mjs --project ./projects/my-film/studio-project.json --provider edge --preset uk-male
+
+  Save default personal voice profile once:
+    node voice-synth.mjs --save-profile --provider my-voice-clone --voice-id <id> --voice-name "My Voice"
+
+  List built-in presets & saved profile:
     node voice-synth.mjs --list-presets`);
     process.exit(values.help ? 0 : 1);
   }
@@ -406,6 +711,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
         preset: values.preset,
         voiceOverride: values.voice,
         voiceId: values["voice-id"],
+        cloneEngine: values["clone-engine"],
+        voiceSample: values["voice-sample"],
+        voiceName: values["voice-name"],
+        createClone: values["create-clone"],
+        fullRecording: values["full-recording"],
+        noClean: values["no-clean"],
+        noWhisper: values["no-whisper"],
         model: values.model,
         stylePrompt: values["style-prompt"],
         rate: values.rate,
@@ -414,17 +726,23 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
       return;
     }
 
-    const text = values["script-file"] ? fs.readFileSync(values["script-file"], "utf-8") : values.text;
+    const text = values["script-file"] ? fs.readFileSync(values["script-file"], "utf-8") : values.text || "";
     const res = await synthesizeVoice({
       provider: values.provider || "edge",
       preset: values.preset || "uk-male",
       voiceOverride: values.voice,
       voiceId: values["voice-id"],
+      cloneEngine: values["clone-engine"],
+      voiceSample: values["voice-sample"],
+      voiceName: values["voice-name"],
+      createClone: values["create-clone"],
       model: values.model,
       stylePrompt: values["style-prompt"],
       rate: values.rate,
       text,
       audioFile: values["audio-file"],
+      cleanVocal: !values["no-clean"],
+      useWhisper: !values["no-whisper"],
       outWav: values["out-wav"],
       outJson: values["out-json"],
       outSrt: values["out-srt"],

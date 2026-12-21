@@ -1,79 +1,90 @@
-# Multi-Tier Voiceover, Foley & `-14 LUFS` Audio Pipeline
+# Multi-Tier Voiceover, Own-Voice Studio & `-14 LUFS` Audio Pipeline
 
-Zero sponsor lock-in. Route any chapter or project through free UK/US neural voices by default, or plug in Gemini TTS, ElevenLabs, or your own recorded voiceover with identical `.wav` + `.captions.json` + `.srt` outputs.
+Zero sponsor lock-in. Narrate in **your own real voice**, **your own cloned voice**, or **free UK/US neural TTS** — every path outputs identical `48kHz` stereo WAV + aligned `.captions.json` + `.srt` files so 3D scenes choreograph seamlessly to spoken timing.
 
 ---
 
-## 1. Multi-Tier Voiceover Providers (`scripts/voice-synth.mjs`)
+## 1. Narrating With Your Own Voice (`my-voice` & `my-voice-clone`)
+
+### Path A · Record Your Own Voice (`--provider my-voice`) — Studio Teleprompter + Auto-Master
+Best for maximum authenticity, personal YouTube channels, founder pitches, and client presentations.
+
+1. **Generate the Interactive Teleprompter & Cue Sheet** once scripts are approved:
+   ```bash
+   node "$STUDIO_SCRIPTS/voice-record-kit.mjs" \
+     --project "./projects/<slug>/studio-project.json"
+   ```
+   This creates:
+   - `audio/teleprompter.html` — Open in any browser for smooth WPM auto-scroll, mirror mode, keyboard shortcuts (`Space` = scroll, `R` = record mic), and one-click per-chapter or full-take download.
+   - `audio/recording-guide.md` — Printable cue sheet with target durations and file paths.
+2. **Drop in your recording(s):**
+   - **Per-chapter takes:** Place `.wav`, `.mp3`, `.m4a`, `.flac`, or `.webm` files in `audio/raw/<chapter-id>.*`.
+   - **Single continuous take:** Record the whole video in one file (leave a ~2s pause between chapters) and pass `--full-recording ./my-take.wav` — `voice-synth.mjs` detects silence gaps via FFmpeg `silencedetect` and slices each chapter automatically.
+3. **Run Broadcast Vocal Cleanup + Caption Alignment:**
+   ```bash
+   # Per-chapter recordings in audio/raw/:
+   node "$STUDIO_SCRIPTS/voice-synth.mjs" \
+     --project "./projects/<slug>/studio-project.json" \
+     --provider my-voice
+
+   # Or single continuous recording auto-split:
+   node "$STUDIO_SCRIPTS/voice-synth.mjs" \
+     --project "./projects/<slug>/studio-project.json" \
+     --provider my-voice \
+     --full-recording "./my-full-take.wav"
+   ```
+   - Automatically applies a **broadcast vocal chain** (`highpass=80Hz`, `lowpass=14.5kHz`, 3:1 gentle compressor, leading dead-air trim, `-16 LUFS` vocal leveling).
+   - Uses local **`whisper`** word timestamps automatically when installed, falling back smoothly to proportional script alignment.
+
+### Path B · Narrate Using Your Own Cloned Voice (`--provider my-voice-clone`)
+Best when you want your own voice on rapid drafts, revisions, or long-form documentaries without re-recording every edit.
+
+- **Option 1 — ElevenLabs Personal Clone:**
+  ```bash
+  # Save your existing ElevenLabs voice ID once across all future projects:
+  node "$STUDIO_SCRIPTS/voice-synth.mjs" \
+    --save-profile --provider my-voice-clone --clone-engine elevenlabs \
+    --voice-id "<your_voice_id>" --voice-name "My Voice"
+
+  # Or register a new clone from a clean 30–120s sample (requires ELEVENLABS_API_KEY):
+  node "$STUDIO_SCRIPTS/voice-synth.mjs" \
+    --project "./projects/<slug>/studio-project.json" \
+    --provider my-voice-clone --create-clone \
+    --voice-sample "./my-voice-sample.wav" --voice-name "My Voice"
+  ```
+- **Option 2 — Local Zero-Cost Open-Source Clone (`f5-tts`):**
+  ```bash
+  node "$STUDIO_SCRIPTS/voice-synth.mjs" \
+    --save-profile --provider my-voice-clone --clone-engine f5-tts \
+    --voice-sample "$HOME/voice-samples/my-voice-15s.wav"
+
+  node "$STUDIO_SCRIPTS/voice-synth.mjs" \
+    --project "./projects/<slug>/studio-project.json" \
+    --provider my-voice-clone
+  ```
+
+---
+
+## 2. Neural TTS Providers (When Not Using Your Own Voice)
 
 | Tier | Provider Flag | Cost & Auth | Best For |
 | :--- | :--- | :--- | :--- |
-| **Tier 1 (Default)** | `--provider edge` | `$0` · No API key (`edge-tts`) | Fast UK/US neural narration with exact word-boundary timestamps (`en-GB-*`, `en-US-*`, `en-AU-*`). |
-| **Tier 2** | `--provider gemini` | `GEMINI_API_KEY` | Expressive, style-directed narration via Gemini TTS (`--style-prompt "Speak like a calm British documentary narrator"`). |
-| **Tier 3** | `--provider elevenlabs` | `ELEVENLABS_API_KEY` | Custom cloned channel voices or flagship studio narration (`--voice-id <id>`). |
-| **Tier 4 (BYO)** | `--provider byo` | `$0` · Local `.wav`/`.mp3`/`.m4a` | Your own studio mic recording — automatically normalized to `48kHz` stereo WAV and aligned to `.srt`. |
-| **Offline Fallback** | `--provider offline` | `$0` · No network | Local macOS `say` or deterministic WPM timing track for offline builds/CI tests. |
+| **Own Voice (Direct)** | `--provider my-voice` | `$0` · Local mic / recording | Highest authenticity; broadcast vocal cleanup + auto-split + alignment. |
+| **Own Voice (Clone)** | `--provider my-voice-clone` | `ELEVENLABS_API_KEY` or local `f5-tts` | Rapid iterations in your own cloned voice; remembers saved profile. |
+| **Free Neural Default** | `--provider edge` | `$0` · No API key (`edge-tts`) | Fast UK/US/AU neural narration with exact word-boundary timestamps. |
+| **Gemini TTS** | `--provider gemini` | `GEMINI_API_KEY` | Expressive style-directed narration (`--style-prompt "..."`). |
+| **ElevenLabs Stock** | `--provider elevenlabs` | `ELEVENLABS_API_KEY` | High-polish studio voices (`--voice-id <id>`). |
+| **Offline Fallback** | `--provider offline` | `$0` · No network | Local macOS `say` or deterministic WPM timing track. |
 
-### Built-In UK & US Neural Presets (`--preset`)
+### Built-In UK / US / AU Neural Presets (`--preset`)
 - **British English (`en-GB`):** `uk-male` (`en-GB-RyanNeural`), `uk-female` (`en-GB-SoniaNeural`), `uk-warm` (`en-GB-LibbyNeural`), `uk-docu` (`en-GB-ThomasNeural`)
 - **US English (`en-US`):** `us-male` (`en-US-ChristopherNeural`), `us-female` (`en-US-AriaNeural`), `us-docu` (`en-US-AndrewNeural`), `us-narrative` (`en-US-AvaNeural`)
 - **Australian English (`en-AU`):** `au-male` (`en-AU-WilliamNeural`), `au-female` (`en-AU-NatashaNeural`)
 
-Run `node "$STUDIO_SCRIPTS/voice-synth.mjs" --list-presets` to inspect all presets.
-
-### Commands
-
-```bash
-# Synthesize every chapter in a studio project (default UK male neural voice):
-node "$STUDIO_SCRIPTS/voice-synth.mjs" \
-  --project "./projects/<slug>/studio-project.json" \
-  --provider edge \
-  --preset uk-male
-
-# Use Gemini TTS with director notes:
-node "$STUDIO_SCRIPTS/voice-synth.mjs" \
-  --project "./projects/<slug>/studio-project.json" \
-  --provider gemini \
-  --preset uk-docu \
-  --style-prompt "Measured, authoritative British documentary narrator with crisp pacing."
-
-# Use ElevenLabs with your custom voice ID:
-node "$STUDIO_SCRIPTS/voice-synth.mjs" \
-  --project "./projects/<slug>/studio-project.json" \
-  --provider elevenlabs \
-  --voice-id "<your_voice_id>"
-
-# Single-file BYO recorded voice alignment:
-node "$STUDIO_SCRIPTS/voice-synth.mjs" \
-  --provider byo \
-  --audio-file ./recordings/take1.wav \
-  --script-file ./script/ch01-hook.txt \
-  --out-wav ./audio/ch01-hook.wav \
-  --out-json ./audio/ch01-hook.captions.json \
-  --out-srt ./audio/ch01-hook.srt
-```
-
 ---
 
-## 2. Procedural Foley SFX (`core/audio/synth_audio.py`)
+## 3. Procedural Foley SFX, BGM Beds & `-14 LUFS` Mastering
 
-14 zero-royalty 48kHz stereo Foley cues synthesized mathematically:
-`whoosh`, `pop`, `click`, `keystroke`, `marker`, `riser`, `sub_drop`, `chime`, `radar_ping`, `paper_flip`, `data_tick`, `glitch`, `shutter`, `stamp`.
-
-- **Documentary & Evidence:** `paper_flip`, `shutter`, `marker`, `sub_drop`, `riser`
-- **Finance & Global Maps:** `data_tick`, `radar_ping`, `stamp`, `whoosh`, `chime`
-- **Client & Investor Pitches:** `pop`, `click`, `whoosh`, `chime`, `keystroke`
-
----
-
-## 3. Procedural Ambient BGM Beds & `-14 LUFS` Mastering
-
-6 speech-safe low-pass-filtered underscore beds:
-- `docu_drone` — Investigative tension (Documentaries, Dossiers, Geopolitics)
-- `finance_drive` — Propulsive minor-seventh pulse (Finance, Macro, Rankings)
-- `editorial_pulse` — Warm rhythmic pluck (Vox / PolyMatter / Swiss styles)
-- `bento_warm` — Bright architectural chords (Client Pitches, Product Reveals)
-- `minimal_pad` — Contemplative ambient fifths (Finales, Verdicts, Philosophy)
-- `cyber_grid` — Crisp synth pulse (Tech, AI, Infrastructure)
-
-`mix_master.py` ducks BGM by `-9 dB` under active narration, and `build-longform.mjs` applies a unified **`-14 LUFS` / `-1.5 dBTP`** broadcast loudness pass across the entire stitched master so chapter boundaries never shift volume.
+- **14 Procedural Foley Cues (`core/audio/synth_audio.py`):** `whoosh`, `pop`, `click`, `keystroke`, `marker`, `riser`, `sub_drop`, `chime`, `radar_ping`, `paper_flip`, `data_tick`, `glitch`, `shutter`, `stamp`.
+- **6 Speech-Safe Ambient BGM Beds:** `docu_drone`, `finance_drive`, `editorial_pulse`, `bento_warm`, `minimal_pad`, `cyber_grid`.
+- **Broadcast Mastering:** `mix_master.py` ducks BGM by `-9 dB` under your voice, and `build-longform.mjs` applies a unified **`-14 LUFS` / `-1.5 dBTP`** loudness pass across the entire stitched master.

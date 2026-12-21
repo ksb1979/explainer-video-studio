@@ -13,8 +13,9 @@ Designed specifically for three high-impact verticals:
 
 | Capability | Stock `explainer-video` | **Explainer Video Studio** |
 | :--- | :--- | :--- |
+| **Brand, Website & Past-Work Discovery** | Manual setup | [`brand-discover.mjs`](skills/explainer-video/scripts/brand-discover.mjs) crawls your website, CSS, fonts, logos, articles & embedded videos, ingests uploaded brand files into `brand-assets/`, and generates a locked `brand.json` + `research/brand-dna-dossier.md` |
+| **Own-Voice Narration & Cloning** | Basic WAV flag | [`voice-record-kit.mjs`](skills/explainer-video/scripts/voice-record-kit.mjs) builds an interactive browser teleprompter + mic recorder; [`voice-synth.mjs`](skills/explainer-video/scripts/voice-synth.mjs) adds broadcast vocal cleanup, continuous-take auto-splitting, Whisper alignment, personal voice cloning (`my-voice-clone`) & free UK/US/AU neural TTS |
 | **Long-Form Films (3–15+ min)** | Single HTML clip | Multi-chapter orchestrator ([`build-longform.mjs`](skills/explainer-video/scripts/build-longform.mjs)) with parallel rendering, SHA-256 chapter caching, `xfade` transitions, unified `-14 LUFS` mastering & cumulative `.srt`/`.vtt` merging |
-| **Voiceover & Accent Routing** | US/CN Edge + sponsor upsell | Sponsor-free router ([`voice-synth.mjs`](skills/explainer-video/scripts/voice-synth.mjs)): UK/US/AU neural Edge TTS (`$0`), Gemini API TTS, ElevenLabs, BYO recordings, and offline fallback |
 | **Live Data & Asset Ingestion** | GitHub repo metadata only | [`ingest-data.mjs`](skills/explainer-video/scripts/ingest-data.mjs) converts CSV, TSV, JSON, Markdown tables, and Google Sheets URLs into validated deterministic ES modules with precomputed stats & citations |
 | **Visual QA** | Bounding-box overlap only | Dual gate: `readcheck.mjs` + multimodal Contact Sheet extractor ([`extract-review-frames.mjs`](skills/explainer-video/scripts/extract-review-frames.mjs)) scored against a 100-Point Broadcast Rubric (`>= 88/100`) |
 | **Brand Bible System** | Ad-hoc per clip | Locked `brand.json` tokens + 3 curated presets (`documentary`, `finance-maps`, `client-pitch`) |
@@ -46,8 +47,15 @@ To pull updates across all agents later:
 node skills/explainer-video/scripts/studio-init.mjs \
   --title "The Strait That Prices the World" \
   --vertical finance-maps \
-  --voice uk-male \
+  --provider my-voice \
   --dir ./projects/strait-film
+
+# 1b. Explore your website, past articles, previous videos & uploaded brand assets
+node skills/explainer-video/scripts/brand-discover.mjs \
+  --website "https://yourbrand.com" \
+  --assets "./uploads/logo.svg" \
+  --assets "./uploads/brand-guide.pdf" \
+  --project ./projects/strait-film/studio-project.json
 
 # 2. Ingest real CSV / JSON / Google Sheets data into deterministic JS modules
 node skills/explainer-video/scripts/ingest-data.mjs \
@@ -55,11 +63,12 @@ node skills/explainer-video/scripts/ingest-data.mjs \
   --source "EIA / Lloyd's 2026" \
   --project ./projects/strait-film/studio-project.json
 
-# 3. Synthesize UK/US voiceover + word-aligned captions across all chapters
+# 3a. Narrate in YOUR OWN VOICE: generate browser teleprompter + cue sheet, then clean & align
+node skills/explainer-video/scripts/voice-record-kit.mjs \
+  --project ./projects/strait-film/studio-project.json
 node skills/explainer-video/scripts/voice-synth.mjs \
   --project ./projects/strait-film/studio-project.json \
-  --provider edge \
-  --preset uk-male
+  --provider my-voice # or add --full-recording ./take.wav, or --provider my-voice-clone / edge
 
 # 4. Author scenes in scenes/chXX-*.html, then run Visual Critic contact sheet audit
 node skills/explainer-video/scripts/extract-review-frames.mjs \
