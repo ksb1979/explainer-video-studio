@@ -1,0 +1,58 @@
+{
+  "brandId": "executive-pitch",
+  "name": "High-Conviction Client & Investor Pitch",
+  "vertical": "client-pitch",
+  "description": "Clean daylight architectural storytelling for boardrooms, investor decks, and brand narratives inspired by Apple Keynotes, Linear, and Swiss International Typography.",
+  "locale": "en-GB",
+  "currency": "£",
+  "palette": {
+    "bgDark": "#0E1015",
+    "bgLight": "#F8F8F6",
+    "surface": "#FFFFFF",
+    "inkPrimary": "#111318",
+    "inkDark": "#111318",
+    "accentPrimary": "#2563EB",
+    "accentSecondary": "#0EA5E9",
+    "accentHighlight": "#F59E0B",
+    "muted": "#6B7280"
+  },
+  "typography": {
+    "display": "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
+    "headline": "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
+    "mono": "'SF Mono', 'JetBrains Mono', ui-monospace, monospace",
+    "typeBudgetPerBeat": {
+      "maxPrimaryPhrases": 1,
+      "maxSupportingLines": 1,
+      "allowEyebrowTags": false
+    }
+  },
+  "pacing": {
+    "hookSeconds": 3.0,
+    "visualShiftIntervalSec": [3.5, 5.0],
+    "chapterRehookIntervalSec": [30, 50],
+    "holdAfterPunchlineSec": 1.2,
+    "wpmTarget": 148
+  },
+  "audio": {
+    "defaultVoicePreset": "uk-female",
+    "defaultBgm": "bento_warm",
+    "alternateBgm": "minimal_pad",
+    "duckingDb": -9.5,
+    "targetLufs": -14.0,
+    "truePeakDb": -1.5
+  },
+  "stylePalette": {
+    "hook": ["before-after-ux-slider", "swiss-kinetic", "liquid-glass-manifesto"],
+    "problem": ["old-vs-new-workflow", "api-cost-showdown", "pareto-80-20-lever"],
+    "solution": ["bento-keynote", "saas-spatial-tour", "macbook-3d-showcase"],
+    "traction": ["founder-mrr-milestone", "pricing-tier-magnet", "domino-chain-3d"],
+    "vision": ["liquid-glass-manifesto", "quantum-fluid-shader", "product-hunt-teaser"]
+  },
+  "stingers": {
+    "introDurationSec": 1.5,
+    "coldOpenMandatory": false,
+    "chapterCardDurationSec": 2.0,
+    "outroDurationSec": 5.0,
+    "watermarkText": ""
+  }
+}

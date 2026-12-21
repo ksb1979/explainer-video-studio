@@ -1,0 +1,59 @@
+{
+  "brandId": "finance-geopolitics",
+  "name": "Institutional Finance & Global Maps",
+  "vertical": "finance-maps",
+  "description": "Sharp macroeconomics, market mechanics, and geospatial trade storytelling inspired by Financial Times, Bloomberg, PolyMatter, Economics Explained, and Wendover.",
+  "locale": "en-GB",
+  "currency": "£",
+  "palette": {
+    "bgDark": "#0C1219",
+    "bgLight": "#FAF4EC",
+    "surface": "#16202C",
+    "inkPrimary": "#F7F4EF",
+    "inkDark": "#141A21",
+    "accentPrimary": "#0F766E",
+    "accentSecondary": "#D97706",
+    "accentNegative": "#DC2626",
+    "accentPositive": "#16A34A",
+    "muted": "#7E8C9E"
+  },
+  "typography": {
+    "display": "'Newsreader', Georgia, serif",
+    "headline": "'Inter', system-ui, sans-serif",
+    "mono": "'IBM Plex Mono', 'JetBrains Mono', ui-monospace, monospace",
+    "typeBudgetPerBeat": {
+      "maxPrimaryPhrases": 1,
+      "maxSupportingLines": 1,
+      "allowEyebrowTags": false
+    }
+  },
+  "pacing": {
+    "hookSeconds": 3.0,
+    "visualShiftIntervalSec": [3.5, 4.5],
+    "chapterRehookIntervalSec": [40, 65],
+    "holdAfterPunchlineSec": 1.1,
+    "wpmTarget": 158
+  },
+  "audio": {
+    "defaultVoicePreset": "uk-male",
+    "defaultBgm": "finance_drive",
+    "alternateBgm": "editorial_pulse",
+    "duckingDb": -9.0,
+    "targetLufs": -14.0,
+    "truePeakDb": -1.5
+  },
+  "stylePalette": {
+    "hook": ["inflation-basket-shrink", "wealth-scale-skyscraper", "geopolitics-chokepoint"],
+    "macro": ["macro-cycle-clock", "wealth-compounding", "polymatter-vector-econ"],
+    "maps": ["geopolitics-chokepoint", "spotlight-map-flyover", "3d-globe-network", "empire-territory-timelapse"],
+    "data": ["stat-chart-race", "kinetic-data-poster", "realdata-3d-columns", "rich-vs-broke-cashflow"],
+    "risk": ["ponzi-pyramid-collapse", "finance-diorama-3d", "magnates-corkboard"]
+  },
+  "stingers": {
+    "introDurationSec": 0,
+    "coldOpenMandatory": true,
+    "chapterCardDurationSec": 2.2,
+    "outroDurationSec": 4.0,
+    "watermarkText": ""
+  }
+}

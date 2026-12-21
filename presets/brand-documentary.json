@@ -1,0 +1,58 @@
+{
+  "brandId": "prestige-documentary",
+  "name": "Prestige Editorial Documentary",
+  "vertical": "documentary",
+  "description": "High-trust investigative and long-form essay aesthetic inspired by Vox, LEMMiNO, ColdFusion, and Johnny Harris. Alternates dark dossier rooms with sunlit architectural relief maps.",
+  "locale": "en-GB",
+  "currency": "£",
+  "palette": {
+    "bgDark": "#0B0F17",
+    "bgLight": "#F4F1EA",
+    "surface": "#141B29",
+    "inkPrimary": "#F5F3EE",
+    "inkDark": "#12151C",
+    "accentPrimary": "#D93829",
+    "accentSecondary": "#E5B44B",
+    "accentData": "#3B82F6",
+    "muted": "#8A94A6"
+  },
+  "typography": {
+    "display": "Georgia, 'Playfair Display', serif",
+    "headline": "'Inter', 'Helvetica Neue', system-ui, sans-serif",
+    "mono": "'JetBrains Mono', 'SF Mono', ui-monospace, monospace",
+    "typeBudgetPerBeat": {
+      "maxPrimaryPhrases": 1,
+      "maxSupportingLines": 1,
+      "allowEyebrowTags": false
+    }
+  },
+  "pacing": {
+    "hookSeconds": 3.5,
+    "visualShiftIntervalSec": [3.5, 5.0],
+    "chapterRehookIntervalSec": [45, 75],
+    "holdAfterPunchlineSec": 1.0,
+    "wpmTarget": 152
+  },
+  "audio": {
+    "defaultVoicePreset": "uk-male",
+    "defaultBgm": "docu_drone",
+    "alternateBgm": "editorial_pulse",
+    "duckingDb": -9.0,
+    "targetLufs": -14.0,
+    "truePeakDb": -1.5
+  },
+  "stylePalette": {
+    "hook": ["vox-halftone", "lemmino-noir-dossier", "coldfusion-empire"],
+    "evidence": ["magnates-corkboard", "dayone-docu-essay", "fern-3d-crime-room"],
+    "geography": ["geopolitics-chokepoint", "spotlight-map-flyover", "empire-territory-timelapse"],
+    "scale": ["wealth-scale-skyscraper", "realdata-3d-columns", "hoog-3d-monolith"],
+    "climax": ["coldfusion-empire", "dayone-docu-essay", "billion-dark-cinema"]
+  },
+  "stingers": {
+    "introDurationSec": 0,
+    "coldOpenMandatory": true,
+    "chapterCardDurationSec": 2.4,
+    "outroDurationSec": 4.5,
+    "watermarkText": ""
+  }
+}

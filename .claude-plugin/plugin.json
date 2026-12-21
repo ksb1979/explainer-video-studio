@@ -1,0 +1,7 @@
+{
+  "name": "explainer-video",
+  "version": "2.0.0",
+  "description": "Autonomous broadcast-grade video studio for YouTube long-form documentaries, finance/economics/map stories, and client/investor pitches in deterministic Three.js & Canvas code.",
+  "license": "MIT",
+  "skills": "./skills/"
+}
